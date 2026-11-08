@@ -1,136 +1,223 @@
 # Sistem Manajemen Inventaris Barang API
 
-## Menjalankan
+## Cara Menjalankan
 
 Docker:
 
 ```bash
-cp .env.example .env
+# 1. Clone repository
+git clone <repo-url>
+cd backend-test
+
+# 2. Siapkan environment
+cp .env.example .env 
+
+# 3. Jalankan server
 docker compose up --build -d
 ```
 
-API di http://localhost:3000, dokumentasi Swagger di http://localhost:3000/api-docs.
+- API - http://localhost:3000
+- Swagger - http://localhost:3000/api-docs.
 
-Tanpa Docker (MySQL sendiri): salin `.env.example` menjadi `.env`, arahkan `DATABASE_URL` ke MySQL Anda, lalu:
+---
+
+Tanpa Docker (butuh MySQL yang sudah berjalan):
 
 ```bash
+# 1. Clone repository
+git clone <repo-url>
+cd backend-test
+
+# 2. Siapkan environment
+cp .env.example .env
+
+# 3. Install dependensi
 npm install
+
+# 4. Migrasi database
 npx prisma migrate dev
+
+# 5. Jalankan server
 npm run dev
 ```
 
 ## Struktur Project
 
 ```
-├── tsconfig.json               # strict, noEmit (type-check), dijalankan via tsx
-├── prisma7.config.ts           # konfigurasi Prisma CLI
+├── tsconfig.json               
+├── prisma7.config.ts          
 ├── prisma/
-│   ├── schema.prisma           # model User & Item
+│   ├── schema.prisma         
 │   └── migrations/
 └── src/
-    ├── app.ts                  # setup express, mount router, swagger, error handler
-    ├── server.ts               # entry point
+    ├── app.ts                
+    ├── server.ts           
     ├── config/
-    │   ├── env.ts              # validasi environment berbasis Zod, gagal cepat saat startup
-    │   └── database.ts         # PrismaClient + driver adapter MySQL
+    │   ├── env.ts         
+    │   └── database.ts
     ├── routes/
-    │   ├── auth.ts             # router auth + anotasi Swagger
-    │   └── item.ts             # router barang + anotasi Swagger
-    ├── controllers/            # status code & bentuk respons
-    ├── services/               # logika bisnis
-    ├── schemas/                # skema zod + tipe z.infer
+    │   ├── auth.ts     
+    │   └── item.ts        
+    ├── controllers/            
+    ├── services/            
+    ├── schemas/              
     ├── middlewares/
-    │   ├── auth.ts             # verifikasi Bearer JWT & attach req.user
-    │   ├── validate.ts         # validasi zod body/query/params
-    │   └── error.ts            # error handler terpusat
-    ├── utils/httpError.ts      # error berstatus HTTP untuk dilempar service
-    ├── types/express.d.ts      # augmentasi tipe Request (req.validated & req.user)
-    ├── docs/swagger.ts         # definisi OpenAPI 3
-    └── generated/prisma/       # hasil prisma generate (gitignored)
+    │   ├── auth.ts   
+    │   ├── validate.ts     
+    │   └── error.ts         
+    ├── utils/httpError.ts   
+    ├── types/express.d.ts   
+    ├── docs/swagger.ts       
+    └── generated/prisma/   
 ```
 
-## Jawaban Pertanyaan Pemahaman
+## Jawab Pertanyaan Wajib
+### Soal 1:
+**Alur Request:** Jelaskan alur perjalanan sebuah request dari saat API dipanggil oleh client hingga data tersimpan di database. (Misal: Router -> Middleware -> Controller -> Service -> Repository). Mengapa Anda memisahkan logic seperti itu?
 
-### 1. Alur Request
+### Jawab:
+**Alur perjalanan request dari client hingga data tersimpan di database:**
 
-```
+```text
 Client
-  -> Express (app.ts)          : json parser, mount router
-  -> Router (routes/)          : daftarkan endpoint
-  -> Middleware (middlewares/) : auth (JWT verifikasi token & attach user), lalu validate (zod)
-  -> Controller (controllers/) : susun status code & bentuk respons
-  -> Service (services/)       : logika bisnis
-  -> Prisma Client (config/database.ts)
-  -> MySQL
+  |
+  v
+Express (app.ts)
+  |-- JSON Parser
+  |-- Mount Router
+  |
+  v
+Router (routes/)
+  |-- Menentukan endpoint dan HTTP method
+  |
+  v
+Middleware (middlewares/)
+  |-- Authentication: memverifikasi JWT dan mengambil data user
+  |-- Validation: memvalidasi request menggunakan Zod
+  |
+  v
+Controller (controllers/)
+  |-- Menerima request
+  |-- Memanggil service
+  |-- Mengatur HTTP status code dan response
+  |
+  v
+Service (services/)
+  |-- Menjalankan business logic
+  |-- Menentukan operasi yang perlu dilakukan
+  |
+  v
+Prisma Client (config/database.ts)
+  |-- Menjalankan query database
+  |
+  v
+MySQL
+  |-- Menyimpan atau mengambil data
 ```
 
-Error tidak dibalik ke controller. Setiap layer melempar, Express 5 meneruskan rejection async handler ke `middlewares/error.ts`:
+Setelah database berhasil memproses query, hasilnya dikembalikan melalui Prisma ke Service, kemudian Controller mengirimkan response kepada Client.
 
-| Error | Respons |
-|---|---|
-| `ZodError` | 400 |
-| `P2002` (unique constraint duplikat) | 409 |
-| `P2025` (data tidak ada) | 404 |
-| Lainnya | 500 |
+**Bagaimana penanganan error?**
 
-Kenapa dipisah?
+Error ditangani secara terpusat melalui `middlewares/error.ts`, sehingga setiap controller tidak perlu menulis penanganan error yang berulang.
 
-- **Controller**: cuma urusan HTTP.
-- **Service**: logika bisnis, bisa diuji tanpa HTTP.
-- **Middleware validate**: payload bersih sebelum menyentuh service.
-- **Satu pintu error**: setiap endpoint tidak menulis penanganannya sendiri.
 
-### 2. Keamanan & Token
+Contoh pemetaan error:
 
+| Error | HTTP Status | Keterangan |
+|---|---|---|
+| `ZodError` | 400 | Request tidak valid |
+| `P2002` | 409 | Data melanggar unique constraint |
+| `P2025` | 404 | Data yang dicari tidak ditemukan |
+| Error lainnya | 500 | Internal Server Error |
+
+Error yang dikirim kepada client sebaiknya memiliki pesan yang sesuai dan tidak membocorkan detail internal aplikasi atau database.
+
+### Mengapa logic dipisahkan ke beberapa layer?
+
+Pemisahan ini bertujuan menerapkan prinsip **Separation of Concerns**, yaitu setiap bagian aplikasi memiliki tanggung jawab yang jelas.
+
+- **Router:** Mengatur endpoint dan menghubungkan request dengan middleware serta controller.
+- **Middleware:** Menangani proses sebelum request masuk ke controller, seperti autentikasi dan validasi.
+- **Controller:** Mengatur komunikasi HTTP, menerima request, memanggil service, dan mengirimkan response.
+- **Service:** Menangani business logic agar aturan bisnis tidak bercampur dengan HTTP.
+- **Prisma Client:** Menangani komunikasi dan query ke database.
+
+Saya menggunakan pendekatan pemisahan layer agar setiap bagian aplikasi memiliki tanggung jawab masing-masing. Controller fokus pada HTTP, Service fokus pada business logic, sedangkan Prisma menangani akses database. Dengan demikian, aplikasi lebih mudah dikembangkan, diuji, dan dipelihara.
+
+---
+
+### Soal 2:
+**Keamanan & Token:** Dimana sebaiknya frontend menyimpan token JWT yang dikembalikan oleh API ini (Local Storage atau HttpOnly Cookie)? Apa alasan dan risiko keamanannya? 
+
+### Jawab:
 Rekomendasi: **HttpOnly cookie**.
+- `HttpOnly: true` - Mencegah JavaScript membaca token.
+- `Secure: true` - Memastikan cookie hanya dikirim melalui HTTPS.
+- `SameSite=Strict` - Membatasi pengiriman cookie lintas situs.
+- `CSRF Token` - Melindungi request yang mengubah data.
 
-Kenapa bukan local storage?
+JWT sebaiknya disimpan menggunakan HttpOnly Cookie daripada Local Storage karena lebih aman dari risiko pencurian token melalui serangan XSS (Cross-Site Scripting).
 
-- Local storage bisa dibaca JavaScript. Satu baris script XSS cukup untuk mencuri token.
-- HttpOnly tidak bisa dibaca JS. Token selamat dari pencurian.
+---
 
-Risiko HttpOnly: **CSRF**.
+Alasan tidak menggunakan Local Storage:
+- Token dapat dibaca oleh JavaScript.
+- Jika aplikasi terkena serangan XSS, attacker dapat mencuri token dan menggunakannya untuk mengakses API sebagai pengguna.
+
+Risiko HttpOnly Cookie juga tetap, yaitu serangan **CSRF**.
 
 - Browser melampirkan cookie otomatis ke setiap request ke domainnya, termasuk yang dipicu attacker.
-- Mitigasi: `SameSite=Lax`/`Strict` + CSRF token untuk operasi yang mengubah data.
+- Solusinya adalah dengan konfigrasi `SameSite=Strict + CSRF token` untuk operasi yang mengubah data.
 
-Kapan local storage masuk akal?
+---
 
-- API murni untuk SPA terpisah atau aplikasi mobile via Bearer header.
-- Konsekuensinya: kebersihan XSS jadi tanggung jawab penuh frontend, masa berlaku token dibuat pendek.
+### Soal 3:
+**Penanganan Konkurensi (Concurrency):** Misalkan API Anda dipublish ke publik, lalu ada 2 user yang secara TEPAT BERSAMAAN melakukan request untuk mengurangi stok barang X (stok tersisa: 1). Bagaimana cara Anda mencegah stok menjadi -1 di database?
 
-API ini mengembalikan JWT di body sesuai soal, jadi keputusan penyimpanan ada di frontend.
+### Jawab:
+**Contoh masalah**:
+```
+Stok awal = 1
 
-### 3. Penanganan Konkurensi
+User A membaca stok = 1
+User B membaca stok = 1
 
-Masalahnya: pola baca-dulu-tulis-belakangan.
-
-1. Request A membaca stok: 1
-2. Request B membaca stok: 1
-3. A menulis 0, B menulis -1. Rusak.
-
-Pencegahannya: cek dan tulis jadi **satu operasi atomik di database**.
-
-**a. Conditional atomic update (utama)**
+User A mengurangi stok menjadi 0
+User B mengurangi stok menjadi -1
+```
+Solusinya dengan menggunakan **Atomic Conditional Update** pada operasi database untuk mencegah race condition.
 
 ```ts
-prisma.item.updateMany({
-  where: { id, stock: { gte: qty } },
-  data: { stock: { decrement: qty } },
+const result = await prisma.item.updateMany({
+  where: {
+    id: itemId,
+    stock: { gte: qty }
+  },
+  data: {
+    stock: { decrement: qty }
+  }
 });
+
+if (result.count === 0) {
+  throw new Error("Stok tidak mencukupi");
+}
 ```
 
-- Satu statement `UPDATE ... WHERE id = ? AND stock >= ?`, memegang row lock.
-- Request kedua dieksekusi setelah A selesai.
-- `count === 0` berarti stok kurang: tolak request.
+Cara kerjanya:
+```
+Stok awal = 1
 
-**b. Pessimistic lock (untuk transaksi besar)**
+User A melakukan UPDATE
+Database mengunci baris yang sedang diubah.
+Stok menjadi 0.
+UPDATE berhasil (count = 1).
 
-- Prisma interactive transaction + `SELECT ... FOR UPDATE`.
-- Baris dikunci sampai commit/rollback; request kedua menunggu.
+User B melakukan UPDATE
+Database memproses setelah perubahan User A.
+Kondisi stock >= 1 tidak lagi terpenuhi.
+UPDATE gagal mengubah baris (count = 0).
 
-**c. CHECK constraint `stock >= 0`**
-
-- Pengaman terakhir: sekalipun ada bug di aplikasi, database menolak nilai negatif.
-
-Endpoint tugas ini hanya mengeset stok via POST/PUT yang divalidasi tidak negatif. Ketiga pola di atas dipakai begitu ada endpoint pengurangan stok.
+Hasil akhir:
+Stok = 0
+```
